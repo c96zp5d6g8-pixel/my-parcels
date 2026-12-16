@@ -1,0 +1,339 @@
+name: Build My Parcels APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Get application files
+        uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Prepare Android project
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p android-app
+          mkdir -p "$(dirname android-app/app/build.gradle)"
+          cat > android-app/app/build.gradle <<'PARCEL_EOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.rustem.myparcels'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'com.rustem.myparcels'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName '2.3-android-test'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          dependencies { implementation 'androidx.webkit:webkit:1.12.1' }
+          PARCEL_EOF
+          mkdir -p "$(dirname android-app/app/src/main/AndroidManifest.xml)"
+          cat > android-app/app/src/main/AndroidManifest.xml <<'PARCEL_EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.CAMERA"/>
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
+              <application android:label="Мои посылки" android:icon="@drawable/app_icon"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
+                  android:allowBackup="false" android:usesCleartextTraffic="false">
+                  <activity android:name=".MainActivity" android:exported="true"
+                    android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          PARCEL_EOF
+          mkdir -p "$(dirname android-app/app/src/main/java/com/rustem/myparcels/MainActivity.java)"
+          cat > android-app/app/src/main/java/com/rustem/myparcels/MainActivity.java <<'PARCEL_EOF'
+          package com.rustem.myparcels;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.*;
+          import android.content.pm.PackageManager;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.webkit.*;
+          import android.widget.Toast;
+          import androidx.webkit.WebViewAssetLoader;
+          import java.io.*;
+          import java.nio.charset.StandardCharsets;
+          import org.json.JSONObject;
+
+          public class MainActivity extends Activity {
+              private static final String HOST = "appassets.androidplatform.net";
+              private static final String START = "https://" + HOST + "/assets/index.html";
+              private static final int CAMERA = 10, PICK = 11, SAVE = 12;
+              private WebView web;
+              private PermissionRequest pendingCamera;
+              private ValueCallback<Uri[]> picker;
+              private String saveId, saveText;
+
+              @Override public void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  getWindow().setStatusBarColor(0xff172554);
+                  getWindow().setNavigationBarColor(0xff172554);
+                  web = new WebView(this);
+                  setContentView(web);
+                  WebSettings settings = web.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setMediaPlaybackRequiresUserGesture(false);
+                  settings.setAllowFileAccess(false);
+                  settings.setAllowContentAccess(true);
+                  settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+                  WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
+                      .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                      .build();
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+                          Uri uri = req.getUrl();
+                          if (local(uri)) {
+                              WebResourceResponse r = loader.shouldInterceptRequest(uri);
+                              if (r != null) return r;
+                          }
+                          return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
+                              java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
+                      }
+                      @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                          return !local(req.getUrl());
+                      }
+                  });
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override public void onPermissionRequest(PermissionRequest request) {
+                          runOnUiThread(() -> {
+                              if (!local(request.getOrigin()) ||
+                                 !java.util.Arrays.asList(request.getResources()).contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
+                                  request.deny(); return;
+                              }
+                              if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                  request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                              } else {
+                                  if (pendingCamera != null) pendingCamera.deny();
+                                  pendingCamera = request;
+                                  requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA);
+                              }
+                          });
+                      }
+                      @Override public void onPermissionRequestCanceled(PermissionRequest request) {
+                          if (pendingCamera == request) pendingCamera = null;
+                      }
+                      @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                                                  FileChooserParams params) {
+                          if (picker != null) picker.onReceiveValue(null);
+                          picker = callback;
+                          try { startActivityForResult(params.createIntent(), PICK); }
+                          catch (Exception e) { picker.onReceiveValue(null); picker = null; }
+                          return true;
+                      }
+                  });
+                  web.addJavascriptInterface(new NativeFiles(), "ParcelAndroid");
+                  web.loadUrl(START);
+              }
+
+              private boolean local(Uri u) {
+                  return u != null && "https".equals(u.getScheme()) && HOST.equals(u.getHost()) &&
+                         (u.getPort() == -1 || u.getPort() == 443);
+              }
+
+              @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+                  super.onRequestPermissionsResult(code, permissions, results);
+                  if (code == CAMERA && pendingCamera != null) {
+                      PermissionRequest request = pendingCamera;
+                      pendingCamera = null;
+                      if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED)
+                          request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                      else request.deny();
+                  }
+              }
+
+              public class NativeFiles {
+                  @JavascriptInterface public void save(String id, String text, String name, String type) {
+                      runOnUiThread(() -> {
+                          if (saveId != null) { finishSave(id, "error"); return; }
+                          saveId = id; saveText = text;
+                          try {
+                              Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                              intent.addCategory(Intent.CATEGORY_OPENABLE);
+                              intent.setType(type.split(";")[0]);
+                              intent.putExtra(Intent.EXTRA_TITLE, name);
+                              startActivityForResult(intent, SAVE);
+                          } catch (Exception e) { endSave("error"); }
+                      });
+                  }
+                  @JavascriptInterface public void shareText(String text) {
+                      runOnUiThread(() -> {
+                          Intent intent = new Intent(Intent.ACTION_SEND).setType("text/plain");
+                          intent.putExtra(Intent.EXTRA_TEXT, text);
+                          startActivity(Intent.createChooser(intent, "Поделиться списком"));
+                      });
+                  }
+                  @JavascriptInterface public void copy(String text) {
+                      runOnUiThread(() -> {
+                          ClipboardManager cm = (ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                          cm.setPrimaryClip(ClipData.newPlainText("Мои посылки", text));
+                      });
+                  }
+              }
+
+              private void finishSave(String id, String result) {
+                  web.evaluateJavascript("window.__parcelSaveDone && window.__parcelSaveDone(" +
+                      JSONObject.quote(id) + "," + JSONObject.quote(result) + ")", null);
+              }
+              private void endSave(String result) {
+                  String id = saveId;
+                  saveId = null; saveText = null;
+                  if (id != null) finishSave(id, result);
+              }
+              @Override protected void onActivityResult(int request, int result, Intent data) {
+                  super.onActivityResult(request, result, data);
+                  if (request == PICK && picker != null) {
+                      ValueCallback<Uri[]> callback = picker; picker = null;
+                      callback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+                  }
+                  if (request == SAVE && saveId != null) {
+                      if (result != RESULT_OK || data == null || data.getData() == null) {
+                          endSave("cancel"); return;
+                      }
+                      try (OutputStream stream = getContentResolver().openOutputStream(data.getData(), "wt")) {
+                          if (stream == null) throw new IOException("No output stream");
+                          stream.write(saveText.getBytes(StandardCharsets.UTF_8));
+                      } catch (Exception e) { endSave("error"); return; }
+                      endSave("ok");
+                  }
+              }
+              @Override protected void onDestroy() {
+                  if (pendingCamera != null) pendingCamera.deny();
+                  if (picker != null) picker.onReceiveValue(null);
+                  web.destroy();
+                  super.onDestroy();
+              }
+          }
+          PARCEL_EOF
+          mkdir -p "$(dirname android-app/build.gradle)"
+          cat > android-app/build.gradle <<'PARCEL_EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          PARCEL_EOF
+          mkdir -p "$(dirname android-app/gradle.properties)"
+          cat > android-app/gradle.properties <<'PARCEL_EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          PARCEL_EOF
+          mkdir -p "$(dirname android-app/patch_assets.py)"
+          cat > android-app/patch_assets.py <<'PARCEL_EOF'
+          from pathlib import Path
+          import shutil
+          import re
+          target = Path("android-app/app/src/main/assets")
+          target.mkdir(parents=True,exist_ok=True)
+          for path in ("index.html","style.css","app.js","icon-180.png","icon-192.png","icon-512.png"):
+              shutil.copy2(path,target/path)
+          shutil.copytree("vendor",target/"vendor")
+          icon = Path("android-app/app/src/main/res/drawable-nodpi")
+          icon.mkdir(parents=True,exist_ok=True)
+          shutil.copy2("icon-192.png",icon/"app_icon.png")
+          p=target/"index.html"
+          s=p.read_text()
+          s=re.sub(r'<p id="offlineStatus"[^>]*>.*?</p>',"",s,flags=re.S)
+          s=s.replace('<script src="pwa.js"></script>',"")
+          p.write_text(s)
+          p=target/"app.js"
+          s=p.read_text()
+          bridge = '''
+          const nativeSaves = new Map();
+          let nativeSaveId = 0;
+          window.__parcelSaveDone = (id, result) => {
+              const callbacks = nativeSaves.get(id);
+              if (!callbacks) return;
+              nativeSaves.delete(id);
+              if (result === "ok") callbacks.resolve();
+              else {
+                  const error = new Error("Сохранение отменено или не удалось");
+                  if (result === "cancel") error.name = "AbortError";
+                  callbacks.reject(error);
+              }
+          };
+
+          '''
+          assert 'async function saveFile(content, filename, type) {' in s
+          s=s.replace('async function saveFile(content, filename, type) {',bridge+'''async function saveFile(content, filename, type) {
+              if (window.ParcelAndroid) {
+                  const id = String(++nativeSaveId);
+                  return new Promise((resolve,reject) => {
+                      nativeSaves.set(id,{resolve,reject});
+                      try { window.ParcelAndroid.save(id,content,filename,type); }
+                      catch (e) { nativeSaves.delete(id); reject(e); }
+                  });
+              }''',1)
+          assert 'async function copyText(text) {' in s
+          s=s.replace('async function copyText(text) {','''async function copyText(text) {
+              if (window.ParcelAndroid) {
+                  window.ParcelAndroid.copy(text);
+                  return true;
+              }''',1)
+          s=s.replace('''        if (navigator.share) {
+                      try {
+                          await navigator.share({text:value});''','''        if (window.ParcelAndroid) {
+                      window.ParcelAndroid.shareText(value);
+                      return;
+                  }
+                  if (navigator.share) {
+                      try {
+                          await navigator.share({text:value});''',1)
+          s=s.replace('в память телефона или iCloud','в папку на телефоне')
+          p.write_text(s)
+          PARCEL_EOF
+          mkdir -p "$(dirname android-app/settings.gradle)"
+          cat > android-app/settings.gradle <<'PARCEL_EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = 'MyParcels'
+          include ':app'
+          PARCEL_EOF
+          python android-app/patch_assets.py
+          node --check android-app/app/src/main/assets/app.js
+
+      - name: Check Android SDK
+        shell: bash
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build test APK
+        working-directory: android-app
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyParcels-Android-test
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
