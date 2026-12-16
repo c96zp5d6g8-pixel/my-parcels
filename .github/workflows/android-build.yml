@@ -323,10 +323,10 @@ jobs:
           python android-app/patch_assets.py
           node --check android-app/app/src/main/assets/app.js
 
-      - name: Check Android SDK
-        shell: bash
-        run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - name: Build test APK
         working-directory: android-app
         run: gradle --no-daemon :app:assembleDebug
