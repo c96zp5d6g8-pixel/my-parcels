@@ -1,0 +1,228 @@
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #f1f5f9;
+    color: #1e293b;
+}
+
+.header {
+    background: #172554;
+    color: white;
+    padding: 28px 20px;
+    text-align: center;
+}
+
+.header h1 {
+    margin: 0;
+    font-size: 28px;
+}
+
+.header p {
+    margin: 8px 0 0;
+    color: #cbd5e1;
+}
+
+.container {
+    max-width: 700px;
+    margin: 25px auto;
+    padding: 15px;
+}
+
+.actions {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+}
+
+button {
+    border: none;
+    border-radius: 10px;
+    padding: 15px;
+    font-size: 16px;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.scan-btn {
+    flex: 1;
+    background: #2563eb;
+    color: white;
+}
+
+.add-btn {
+    flex: 1;
+    background: #16a34a;
+    color: white;
+}
+
+.card,
+.products {
+    background: white;
+    padding: 22px;
+    border-radius: 14px;
+    margin-bottom: 20px;
+    box-shadow: 0 4px 15px rgba(0,0,0,0.06);
+}
+
+h2 {
+    margin-top: 0;
+    font-size: 21px;
+}
+
+input {
+    width: 100%;
+    padding: 15px;
+    margin-bottom: 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 9px;
+    font-size: 16px;
+}
+
+#addButton {
+    width: 100%;
+    background: #172554;
+    color: white;
+}
+
+.parcel {
+    background: #f8fafc;
+    padding: 16px;
+    margin-top: 12px;
+    border-radius: 10px;
+    border: 1px solid #e2e8f0;
+    overflow-wrap: anywhere;
+}
+
+.parcel strong {
+    color: #1d4ed8;
+}
+
+.delete-btn {
+    margin-top: 10px;
+    background: #fee2e2;
+    color: #b91c1c;
+    padding: 9px 14px;
+}
+
+.hidden {
+    display: none;
+}
+
+@media (max-width: 500px) {
+    .actions {
+        flex-direction: column;
+    }
+}
+
+/* Центральное окно добавления товара */
+
+.modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.65);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 9999;
+    animation: fadeIn 0.2s ease;
+}
+
+.modal {
+    width: 100%;
+    max-width: 420px;
+    background: white;
+    padding: 28px;
+    border-radius: 18px;
+    box-shadow: 0 15px 50px rgba(0,0,0,0.25);
+    animation: modalIn 0.25s ease;
+}
+
+.modal-step {
+    color: #2563eb;
+    font-size: 12px;
+    font-weight: bold;
+    letter-spacing: 1px;
+    margin-bottom: 15px;
+}
+
+.modal-title {
+    font-size: 23px;
+    margin-bottom: 22px;
+}
+
+.modal-input {
+    width: 100%;
+    padding: 15px;
+    border: 2px solid #dbeafe;
+    border-radius: 10px;
+    font-size: 16px;
+    outline: none;
+}
+
+.modal-input:focus {
+    border-color: #2563eb;
+}
+
+.modal-error {
+    color: #dc2626;
+    font-size: 13px;
+    min-height: 18px;
+}
+
+.modal-buttons {
+    display: flex;
+    gap: 10px;
+    margin-top: 15px;
+}
+
+.modal-buttons button {
+    flex: 1;
+    padding: 13px 8px;
+}
+
+.modal-cancel {
+    background: #e2e8f0;
+    color: #334155;
+}
+
+.modal-next {
+    background: #2563eb;
+    color: white;
+}
+
+@keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes modalIn {
+    from {
+        opacity: 0;
+        transform: translateY(15px) scale(0.97);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+/* PWA: безопасные поля экрана и камера */
+.header { padding-top: calc(28px + env(safe-area-inset-top, 0px)); }
+.container { padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+.header .offline-status { font-size: 13px; margin-top: 12px; color: #cbd5e1; }
+.header .offline-status.ready { color: #a7f3d0; }
+.camera-reader { width:100%; overflow:hidden; border-radius:12px; }
+.camera-reader:empty { display: block; }
+.camera-reader video { width:100%; max-height: 45vh; object-fit:contain; }
+#camera { background:#2563eb; color:#fff; }
+#captureButton, #photoButton { background:#e2e8f0; color:#172554; }
+button:disabled { opacity:.55; cursor:default; }
+#status { overflow-wrap:anywhere; }
+@media (max-width: 380px) { .modal { padding:18px; } .modal-title { font-size:20px; } }
