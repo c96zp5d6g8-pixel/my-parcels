@@ -37,7 +37,7 @@ jobs:
                   applicationId 'com.rustem.myparcels'
                   minSdk 26
                   targetSdk 34
-                  versionCode (System.getenv('GITHUB_RUN_NUMBER') ?: '3').toInteger()
+                  versionCode = Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '3')
                   versionName '2.3'
               }
               compileOptions {
