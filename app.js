@@ -1518,6 +1518,48 @@ function liveFrameCanvas(video, frame) {
     return c;
 }
 
+// Живая камера: не растягиваем кадр и не добавляем яркую белую
+// рамку вокруг серого фона. При необходимости убираем неравномерное освещение.
+function prepareLiveImage(source, normalizeLight = false) {
+    const scale = Math.min(1,1400/source.width,500/source.height);
+    if (!normalizeLight && scale === 1) return source;
+    const c = document.createElement("canvas");
+    c.width = Math.max(1,Math.round(source.width*scale));
+    c.height = Math.max(1,Math.round(source.height*scale));
+    const ctx = c.getContext("2d",{willReadFrequently:true});
+    ctx.drawImage(source,0,0,c.width,c.height);
+    if (!normalizeLight) return c;
+
+    const w=c.width, h=c.height, stride=w+1;
+    const image=ctx.getImageData(0,0,w,h);
+    const gray=new Uint8Array(w*h);
+    const sum=new Float64Array((w+1)*(h+1));
+    for (let y=0;y<h;y++) {
+        let row=0;
+        for (let x=0;x<w;x++) {
+            const i=y*w+x, j=i*4;
+            gray[i]=Math.round(image.data[j]*0.299+
+                image.data[j+1]*0.587+image.data[j+2]*0.114);
+            row+=gray[i];
+            sum[(y+1)*stride+x+1]=sum[y*stride+x+1]+row;
+        }
+    }
+    const r=Math.max(6,Math.round(h/7));
+    for (let y=0;y<h;y++) {
+        const y0=Math.max(0,y-r),y1=Math.min(h,y+r+1);
+        for (let x=0;x<w;x++) {
+            const x0=Math.max(0,x-r),x1=Math.min(w,x+r+1);
+            const average=(sum[y1*stride+x1]-sum[y0*stride+x1]-
+                sum[y1*stride+x0]+sum[y0*stride+x0])/((x1-x0)*(y1-y0));
+            const i=y*w+x,j=i*4;
+            const value=Math.max(0,Math.min(255,235+gray[i]-average));
+            image.data[j]=image.data[j+1]=image.data[j+2]=value;
+        }
+    }
+    ctx.putImageData(image,0,0);
+    return c;
+}
+
 // НОВЫЙ БЫСТРЫЙ СКАНЕР
 
 let readerCounter = 0;
@@ -1676,8 +1718,7 @@ function openScanner(initial = null, autoAccurate = false) {
         const generation = liveGeneration;
         const active = () => !closed && generation === liveGeneration &&
             Boolean(scanner?.isScanning);
-        let lastCode = "";
-        let repeated = 0;
+        let recent = [];
         let pass = 0;
         const aim = "Наведите рамку на штрихкод или обычный номер.";
 
@@ -1686,8 +1727,7 @@ function openScanner(initial = null, autoAccurate = false) {
         }
 
         function reset() {
-            lastCode = "";
-            repeated = 0;
+            recent = [];
         }
 
         async function tick() {
@@ -1709,37 +1749,42 @@ function openScanner(initial = null, autoAccurate = false) {
                 }
                 const worker = await liveSession.promise;
                 if (!active()) return;
+                const mode = pass++ % 4;
+                // В первом проходе сохраняем оригинальные пиксели.
+                // Затем меняем сегментацию и компенсируем освещение.
                 await worker.setParameters({
-                    tessedit_pageseg_mode: "7",
-                    tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "
+                    tessedit_pageseg_mode: mode % 2 === 0 ? "7" : "13",
+                    tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
                 });
                 if (!active()) return;
-                const image = prepare(frame,1500,Boolean(pass++ % 2)).canvas;
+                const image = prepareLiveImage(frame,mode >= 2);
+                status.textContent = "Считываем номер или штрихкод…";
                 const result = await worker.recognize(image);
                 if (!active()) return;
 
                 const candidates = extractCodes(result.data.text);
                 const confidence = Number(result.data.confidence) || 0;
+                const exact = candidates.filter(code =>
+                    parcels.some(p => norm(p.barcode) === code)
+                );
                 const unique = candidates.length === 1 ? candidates[0] : "";
-                const known = unique && parcels.some(p => norm(p.barcode) === unique);
-                // Два одинаковых уверенных чтения для товара в базе;
-                // три для неизвестного номера. Всегда показываем подтверждение.
-                if (unique && confidence >= (known ? 48 : 65)) {
-                    if (lastCode === unique) repeated++;
-                    else { lastCode = unique; repeated = 1; }
-                    const required = known ? 2 : 3;
-                    if (repeated >= required) {
-                        liveBusy = false;
-                        const code = lastCode;
-                        await close();
-                        showResults(new Map([[code,repeated]]), null, code);
-                        return;
-                    }
-                    status.textContent = "Проверяем номер: " + unique;
-                } else {
-                    reset();
-                    status.textContent = aim;
+                // Совпадение с базой принимаем сразу, но не открываем товар
+                // без подтверждения. Не отбрасываем точный номер из-за
+                // ненадёжной оценки confidence у Tesseract.
+                const code = exact.length === 1 ? exact[0] : unique;
+                recent.push(unique);
+                if (recent.length > 5) recent.shift();
+                const repeated = code ? recent.filter(value => value === code).length : 0;
+                if (code && (exact.length === 1 ||
+                    (exact.length === 0 && (repeated >= 2 || confidence >= 85)))) {
+                    liveBusy = false;
+                    await close();
+                    showResults(new Map([[code,Math.max(1,repeated)]]), null, code);
+                    return;
                 }
+                status.textContent = unique
+                    ? "Проверяем номер: " + unique
+                    : aim;
             } catch (error) {
                 if (!active()) return;
                 console.error("Ошибка распознавания текста камерой",error);
