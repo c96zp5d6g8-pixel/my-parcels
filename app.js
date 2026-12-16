@@ -1068,7 +1068,7 @@ function difference(a,b) {
     return errors;
 }
 
-function showResults(results, retry = null) {
+function showResults(results, retry = null, recognizedCode = "") {
     const codes = [...results.keys()];
 
     const exact = parcels.filter(p =>
@@ -1120,6 +1120,7 @@ function showResults(results, retry = null) {
     const retryButtons = m.querySelector("#retryButtons");
 
     styleInput(input);
+    if (recognizedCode) input.value = recognizedCode;
 
     function option(text,code,color,parent) {
         const b = button(text,color);
@@ -1489,6 +1490,34 @@ function findRegion(source,data,prepared) {
     );
 }
 
+// Кадр строго из видимой рамки (учитываем полосы вокруг видео на телефонах).
+function liveFrameCanvas(video, frame) {
+    if (!video || !frame || video.readyState < 2 ||
+        !video.videoWidth || !video.videoHeight) return null;
+    const vr = video.getBoundingClientRect();
+    const fr = frame.getBoundingClientRect();
+    if (!vr.width || !vr.height || !fr.width || !fr.height) return null;
+    const fit = getComputedStyle(video).objectFit;
+    let sx = vr.width / video.videoWidth;
+    let sy = vr.height / video.videoHeight;
+    if (fit === "contain" || fit === "cover" || fit === "scale-down") {
+        const scale = fit === "cover" ? Math.max(sx,sy) : Math.min(sx,sy);
+        sx = sy = fit === "scale-down" ? Math.min(1,scale) : scale;
+    }
+    const left = vr.left + (vr.width - video.videoWidth*sx)/2;
+    const top = vr.top + (vr.height - video.videoHeight*sy)/2;
+    const x0 = Math.max(0, Math.floor((fr.left+3-left)/sx));
+    const y0 = Math.max(0, Math.floor((fr.top+3-top)/sy));
+    const x1 = Math.min(video.videoWidth, Math.ceil((fr.right-3-left)/sx));
+    const y1 = Math.min(video.videoHeight, Math.ceil((fr.bottom-3-top)/sy));
+    const w = x1-x0, h = y1-y0;
+    if (w < 40 || h < 12) return null;
+    const c = document.createElement("canvas");
+    c.width=w; c.height=h;
+    c.getContext("2d").drawImage(video,x0,y0,w,h,0,0,w,h);
+    return c;
+}
+
 // НОВЫЙ БЫСТРЫЙ СКАНЕР
 
 let readerCounter = 0;
@@ -1504,7 +1533,7 @@ function openScanner(initial = null, autoAccurate = false) {
             <div id="aimFrame" aria-hidden="true" style="
                 display:none;position:absolute;z-index:5;pointer-events:none;
                 top:50%;left:50%;transform:translate(-50%,-50%);
-                width:96%;height:auto;aspect-ratio:5 / 1;max-height:30%;box-sizing:border-box;
+                width:98%;height:auto;aspect-ratio:4.5 / 1;max-height:32%;box-sizing:border-box;
                 border:3px solid white;border-radius:12px;
                 box-shadow:0 0 0 500px rgba(0,0,0,.42);
             "></div>
@@ -1624,7 +1653,112 @@ function openScanner(initial = null, autoAccurate = false) {
         return scanner;
     }
 
+    // OCR выполняется последовательно, не накладывая несколько распознаваний.
+    let liveGeneration = 0;
+    let liveTimer = null;
+    let liveSession = null;
+    let liveBusy = false;
+
+    function stopLiveOCR() {
+        ++liveGeneration;
+        clearTimeout(liveTimer);
+        liveTimer = null;
+        if (liveSession) {
+            if (liveBusy) cancelOCR(liveSession);
+            else liveSession.progress = null;
+        }
+        liveSession = null;
+        liveBusy = false;
+    }
+
+    function startLiveOCR() {
+        stopLiveOCR();
+        const generation = liveGeneration;
+        const active = () => !closed && generation === liveGeneration &&
+            Boolean(scanner?.isScanning);
+        let lastCode = "";
+        let repeated = 0;
+        let pass = 0;
+        const aim = "Наведите рамку на штрихкод или обычный номер.";
+
+        function schedule(delay) {
+            if (active()) liveTimer = setTimeout(tick,delay);
+        }
+
+        function reset() {
+            lastCode = "";
+            repeated = 0;
+        }
+
+        async function tick() {
+            if (!active()) return;
+            if (document.hidden) {
+                reset();
+                schedule(600);
+                return;
+            }
+            const video = q(readerId).querySelector("video");
+            const frame = liveFrameCanvas(video,q("aimFrame"));
+            if (!frame) { schedule(400); return; }
+
+            liveBusy = true;
+            try {
+                if (!liveSession) {
+                    status.textContent = "Подготавливаем распознавание текста…";
+                    liveSession = getOCR(null);
+                }
+                const worker = await liveSession.promise;
+                if (!active()) return;
+                await worker.setParameters({
+                    tessedit_pageseg_mode: "7",
+                    tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "
+                });
+                if (!active()) return;
+                const image = prepare(frame,1500,Boolean(pass++ % 2)).canvas;
+                const result = await worker.recognize(image);
+                if (!active()) return;
+
+                const candidates = extractCodes(result.data.text);
+                const confidence = Number(result.data.confidence) || 0;
+                const unique = candidates.length === 1 ? candidates[0] : "";
+                const known = unique && parcels.some(p => norm(p.barcode) === unique);
+                // Два одинаковых уверенных чтения для товара в базе;
+                // три для неизвестного номера. Всегда показываем подтверждение.
+                if (unique && confidence >= (known ? 48 : 65)) {
+                    if (lastCode === unique) repeated++;
+                    else { lastCode = unique; repeated = 1; }
+                    const required = known ? 2 : 3;
+                    if (repeated >= required) {
+                        liveBusy = false;
+                        const code = lastCode;
+                        await close();
+                        showResults(new Map([[code,repeated]]), null, code);
+                        return;
+                    }
+                    status.textContent = "Проверяем номер: " + unique;
+                } else {
+                    reset();
+                    status.textContent = aim;
+                }
+            } catch (error) {
+                if (!active()) return;
+                console.error("Ошибка распознавания текста камерой",error);
+                if (liveSession) cancelOCR(liveSession);
+                liveSession = null;
+                status.textContent =
+                    "Распознавание текста недоступно. Штрихкоды работают; можно выбрать фото.";
+                return;
+            } finally {
+                if (generation === liveGeneration) liveBusy = false;
+            }
+            schedule(350);
+        }
+
+        schedule(250);
+    }
+
     async function stopCamera() {
+        stopLiveOCR();
         q("aimFrame").style.display = "none";
         if (starting) {
             try {
@@ -1899,7 +2033,8 @@ function openScanner(initial = null, autoAccurate = false) {
             }
             if (!closed) {
                 q("aimFrame").style.display = "block";
-                status.textContent = "Поместите штрихкод внутрь рамки. Держите этикетку ровно.";
+                status.textContent = "Наведите рамку на штрихкод или обычный номер.";
+                startLiveOCR();
             }
         } catch (error) {
             q("aimFrame").style.display = "none";
