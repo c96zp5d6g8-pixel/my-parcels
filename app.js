@@ -1499,7 +1499,16 @@ function openScanner(initial = null, autoAccurate = false) {
     const m = modal(`
         <h2 class="modal-title">📷 Сканирование товара</h2>
 
-        <div id="${readerId}" class="camera-reader"></div>
+        <div style="position:relative;overflow:hidden;border-radius:12px;">
+            <div id="${readerId}" class="camera-reader"></div>
+            <div id="aimFrame" aria-hidden="true" style="
+                display:none;position:absolute;z-index:5;pointer-events:none;
+                top:50%;left:50%;transform:translate(-50%,-50%);
+                width:90%;height:45%;box-sizing:border-box;
+                border:3px solid white;border-radius:12px;
+                box-shadow:0 0 0 500px rgba(0,0,0,.42);
+            "></div>
+        </div>
 
         <p id="status"
            style="font-size:14px;text-align:center;">
@@ -1511,9 +1520,6 @@ function openScanner(initial = null, autoAccurate = false) {
                 📷 Включить камеру
             </button>
 
-            <button id="captureButton" type="button" class="native-capture">
-                📸 Снять фото камерой
-            </button>
             <button id="photoButton" type="button">
                 🖼️ Выбрать фотографию
             </button>
@@ -1521,8 +1527,6 @@ function openScanner(initial = null, autoAccurate = false) {
 
         <input id="photo" type="file"
                accept="image/*" style="display:none;">
-        <input id="capturePhoto" type="file" accept="image/*"
-               capture="environment" style="display:none;">
 
         <div id="previewPanel" style="display:none;">
 
@@ -1588,7 +1592,7 @@ function openScanner(initial = null, autoAccurate = false) {
     function setBusy(value) {
         busy = value;
 
-        ["camera","captureButton","photoButton","rotate","resetCrop","fast","accurate"]
+        ["camera","photoButton","rotate","resetCrop","fast","accurate"]
             .forEach(id => q(id).disabled = value);
     }
 
@@ -1621,6 +1625,7 @@ function openScanner(initial = null, autoAccurate = false) {
     }
 
     async function stopCamera() {
+        q("aimFrame").style.display = "none";
         if (starting) {
             try {
                 await starting;
@@ -1786,7 +1791,6 @@ function openScanner(initial = null, autoAccurate = false) {
     };
 
     q("photoButton").onclick = () => q("photo").click();
-    q("captureButton").onclick = () => q("capturePhoto").click();
 
     async function handlePhoto(event) {
         const input = event.currentTarget;
@@ -1825,7 +1829,6 @@ function openScanner(initial = null, autoAccurate = false) {
         }
     }
     q("photo").onchange = handlePhoto;
-    q("capturePhoto").onchange = handlePhoto;
 
     // ПРЯМАЯ КАМЕРА С РАМКОЙ
 
@@ -1839,7 +1842,7 @@ function openScanner(initial = null, autoAccurate = false) {
             return "Не удалось запустить камеру. Выключите фонарик, закройте другие приложения камеры и повторите.";
         }
         if (/NotFound|Overconstrained|DevicesNotFound/i.test(name)) {
-            return "Подходящая камера не найдена. Попробуйте снять фото камерой.";
+            return "Подходящая камера не найдена. Попробуйте выбрать фотографию.";
         }
         return "Не удалось включить камеру: " + (detail || "неизвестная ошибка");
     }
@@ -1849,7 +1852,7 @@ function openScanner(initial = null, autoAccurate = false) {
 
         if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
             status.textContent =
-                "Для прямого сканирования нужен HTTPS. Можно снять фото камерой.";
+                "Для прямого сканирования нужен HTTPS. Можно выбрать фотографию.";
             return;
         }
 
@@ -1868,7 +1871,7 @@ function openScanner(initial = null, autoAccurate = false) {
                 showResults(new Map([[code,1]]));
             };
 
-            // Полный кадр: исключаем ошибки размеров области сканирования Safari.
+            // Сохраняем полнокадровое распознавание; рамка служит для наведения.
             const config = {fps: 10, disableFlip: false};
             try {
                 starting = scanner.start(
@@ -1894,8 +1897,12 @@ function openScanner(initial = null, autoAccurate = false) {
                 starting = scanner.start(back.id, config, onCode, () => {});
                 await starting;
             }
-            if (!closed) status.textContent = "Наведите камеру на штрихкод. Держите этикетку ровно.";
+            if (!closed) {
+                q("aimFrame").style.display = "block";
+                status.textContent = "Поместите штрихкод внутрь рамки. Держите этикетку ровно.";
+            }
         } catch (error) {
+            q("aimFrame").style.display = "none";
             console.error("Ошибка запуска камеры", error);
             if (!closed) status.textContent = cameraError(error);
         } finally {
