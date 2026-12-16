@@ -37,8 +37,8 @@ jobs:
                   applicationId 'com.rustem.myparcels'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1
-                  versionName '2.3-android-test'
+                  versionCode (System.getenv('GITHUB_RUN_NUMBER') ?: '3').toInteger()
+                  versionName '2.3'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -327,13 +327,34 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
-      - name: Build test APK
+      - name: Build release APK
         working-directory: android-app
-        run: gradle --no-daemon :app:assembleDebug
-      - name: Upload APK
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Sign release APK
+        shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SIGNING_KEY" || -z "$SIGNING_PASSWORD" ]]; then
+            echo "Missing Android signing secrets" >&2
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/myparcels-signing.pfx"
+          aligned="$RUNNER_TEMP/myparcels-aligned.apk"
+          trap 'rm -f "$key" "$aligned"' EXIT
+          printf '%s' "$SIGNING_KEY" | base64 --decode > "$key"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -f -P 16 4 android-app/app/build/outputs/apk/release/app-release-unsigned.apk "$aligned"
+          mkdir -p dist
+          "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-pass env:SIGNING_PASSWORD --key-pass env:SIGNING_PASSWORD --out dist/MyParcels.apk "$aligned"
+          "$tools/apksigner" verify --verbose --print-certs dist/MyParcels.apk
+      - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: MyParcels-Android-test
-          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          name: MyParcels-Android-release
+          path: dist/MyParcels.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
