@@ -5,6 +5,7 @@
     let failed = false;
     function show() {
         badge.classList.toggle("ready", installed);
+        badge.style.display = installed ? "none" : "";
         badge.textContent = installed
             ? (navigator.onLine ? "✓ Готово к работе без интернета" : "✓ Автономный режим")
             : failed ? "Автономная версия не загружена. Обновите страницу при наличии интернета."

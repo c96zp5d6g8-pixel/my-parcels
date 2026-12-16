@@ -1,6 +1,6 @@
 /* All application assets, including both OCR engines and the English model,
    are stored before the offline version becomes active. */
-const CACHE = "my-parcels-pwa-v3";
+const CACHE = "my-parcels-pwa-v4";
 const ASSETS = [
     "index.html", "style.css", "app.js", "pwa.js", "manifest.webmanifest",
     "icon-180.png", "icon-192.png", "icon-512.png",
