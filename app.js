@@ -1492,29 +1492,37 @@ function findRegion(source,data,prepared) {
 
 // Кадр строго из видимой рамки (учитываем полосы вокруг видео на телефонах).
 function liveFrameCanvas(video, frame) {
-    if (!video || !frame || video.readyState < 2 ||
+    if (!video || video.readyState < 2 ||
         !video.videoWidth || !video.videoHeight) return null;
-    const vr = video.getBoundingClientRect();
-    const fr = frame.getBoundingClientRect();
-    if (!vr.width || !vr.height || !fr.width || !fr.height) return null;
-    const fit = getComputedStyle(video).objectFit;
-    let sx = vr.width / video.videoWidth;
-    let sy = vr.height / video.videoHeight;
-    if (fit === "contain" || fit === "cover" || fit === "scale-down") {
-        const scale = fit === "cover" ? Math.max(sx,sy) : Math.min(sx,sy);
-        sx = sy = fit === "scale-down" ? Math.min(1,scale) : scale;
+    const vw = video.videoWidth, vh = video.videoHeight;
+    // Safari can report an empty overlay while the video is already playing.
+    // Use a centered strip of the actual camera frame as a fallback.
+    let x = Math.floor(vw * .02), y = Math.floor(vh * .33);
+    let w = Math.max(1, Math.floor(vw * .96)), h = Math.max(1, Math.floor(vh * .34));
+    if (frame) {
+        const vr = video.getBoundingClientRect();
+        const fr = frame.getBoundingClientRect();
+        if (vr.width && vr.height && fr.width && fr.height) {
+            const fit = getComputedStyle(video).objectFit;
+            let sx = vr.width / vw, sy = vr.height / vh;
+            if (fit === "contain" || fit === "cover" || fit === "scale-down") {
+                const scale = fit === "cover" ? Math.max(sx,sy) : Math.min(sx,sy);
+                sx = sy = fit === "scale-down" ? Math.min(1,scale) : scale;
+            }
+            const left = vr.left + (vr.width - vw*sx)/2;
+            const top = vr.top + (vr.height - vh*sy)/2;
+            const x0 = Math.max(0, Math.floor((fr.left+3-left)/sx));
+            const y0 = Math.max(0, Math.floor((fr.top+3-top)/sy));
+            const x1 = Math.min(vw, Math.ceil((fr.right-3-left)/sx));
+            const y1 = Math.min(vh, Math.ceil((fr.bottom-3-top)/sy));
+            if (x1-x0 >= 40 && y1-y0 >= 12) {
+                x=x0; y=y0; w=x1-x0; h=y1-y0;
+            }
+        }
     }
-    const left = vr.left + (vr.width - video.videoWidth*sx)/2;
-    const top = vr.top + (vr.height - video.videoHeight*sy)/2;
-    const x0 = Math.max(0, Math.floor((fr.left+3-left)/sx));
-    const y0 = Math.max(0, Math.floor((fr.top+3-top)/sy));
-    const x1 = Math.min(video.videoWidth, Math.ceil((fr.right-3-left)/sx));
-    const y1 = Math.min(video.videoHeight, Math.ceil((fr.bottom-3-top)/sy));
-    const w = x1-x0, h = y1-y0;
-    if (w < 40 || h < 12) return null;
     const c = document.createElement("canvas");
     c.width=w; c.height=h;
-    c.getContext("2d").drawImage(video,x0,y0,w,h,0,0,w,h);
+    c.getContext("2d").drawImage(video,x,y,w,h,0,0,w,h);
     return c;
 }
 
@@ -1717,7 +1725,7 @@ function openScanner(initial = null, autoAccurate = false) {
         stopLiveOCR();
         const generation = liveGeneration;
         const active = () => !closed && generation === liveGeneration &&
-            Boolean(scanner?.isScanning);
+            Boolean(scanner) && m.isConnected;
         let recent = [];
         let pass = 0;
         const aim = "Наведите рамку на штрихкод или обычный номер.";
@@ -1737,12 +1745,15 @@ function openScanner(initial = null, autoAccurate = false) {
                 schedule(600);
                 return;
             }
-            const video = q(readerId).querySelector("video");
-            const frame = liveFrameCanvas(video,q("aimFrame"));
-            if (!frame) { schedule(400); return; }
-
             liveBusy = true;
             try {
+                const video = q(readerId)?.querySelector("video");
+                const frame = liveFrameCanvas(video,q("aimFrame"));
+                if (!frame) {
+                    status.textContent = "Ожидаем кадр камеры…";
+                    schedule(400);
+                    return;
+                }
                 if (!liveSession) {
                     status.textContent = "Подготавливаем распознавание текста…";
                     liveSession = getOCR(null);
@@ -1784,7 +1795,7 @@ function openScanner(initial = null, autoAccurate = false) {
                 }
                 status.textContent = unique
                     ? "Проверяем номер: " + unique
-                    : aim;
+                    : "Считываем номер или штрихкод…";
             } catch (error) {
                 if (!active()) return;
                 console.error("Ошибка распознавания текста камерой",error);
@@ -2078,7 +2089,7 @@ function openScanner(initial = null, autoAccurate = false) {
             }
             if (!closed) {
                 q("aimFrame").style.display = "block";
-                status.textContent = "Наведите рамку на штрихкод или обычный номер.";
+                status.textContent = "Камера включена. Подготавливаем распознавание текста…";
                 startLiveOCR();
             }
         } catch (error) {
