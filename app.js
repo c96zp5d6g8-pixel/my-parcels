@@ -1504,7 +1504,7 @@ function openScanner(initial = null, autoAccurate = false) {
             <div id="aimFrame" aria-hidden="true" style="
                 display:none;position:absolute;z-index:5;pointer-events:none;
                 top:50%;left:50%;transform:translate(-50%,-50%);
-                width:90%;height:45%;box-sizing:border-box;
+                width:96%;height:auto;aspect-ratio:5 / 1;max-height:30%;box-sizing:border-box;
                 border:3px solid white;border-radius:12px;
                 box-shadow:0 0 0 500px rgba(0,0,0,.42);
             "></div>
